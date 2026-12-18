@@ -1,29 +1,76 @@
 name: CI
 on:
-    push:
-        branches: ["main"]
-    pull_request:
-        branches: ["main"]
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
 
 jobs:
   test:
-    name: Formatting and Testing
+    name: Formatting and Testing on Basic Auth
     runs-on: ubuntu-latest
     steps:
-        - name: Checkout code
-          uses: actions/checkout@v4
+      - name: Checkout code
+        uses: actions/checkout@v4
 
-        - name: Set up Python
-          uses: actions/setup-python@v5
-          with:
-            python-version: "3.13"
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
 
-        - name: Install dependencies
-          run: pip install -r dev-requirements.txt
-    
-        - name: Lint with ruff
-          run: ruff check --ignore=B008 . && ruff format --check .
-    
-        - name: Run tests
-          run: pytest -v
-        
+      - name: Install dependencies
+        run: pip install -r dev-requirements.txt
+
+      - name: Lint with ruff
+        run: ruff check --ignore=B008 Basic-Auth && ruff format --check Basic-Auth
+
+      - name: Run tests
+        run: pytest -v Basic-Auth
+
+  test_cookie:
+    name: Formatting and Testing on Cookie Auth
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: local_admin_password
+          POSTGRES_DB: auth_lab_test
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d auth_lab_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://auth_app:local_auth_password@127.0.0.1:5433/auth_lab_test
+      LOCAL_HTTP: "1"
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies
+        run: pip install -r dev-requirements.txt
+
+      - name: Lint with ruff
+        run: ruff check --ignore=B008 Postgres-Cookie-Auth && ruff format --check Postgres-Cookie-Auth
+
+      - name: Initialize test database
+        run: |
+          python -c "
+          import pathlib, psycopg
+          with psycopg.connect('postgresql://postgres:local_admin_password@127.0.0.1:5433/auth_lab_test') as conn:
+              conn.execute(\"DO \$\$ BEGIN CREATE ROLE auth_app WITH LOGIN PASSWORD 'local_auth_password'; EXCEPTION WHEN duplicate_object THEN NULL; END \$\$;\")
+              conn.execute(pathlib.Path('Postgres-Cookie-Auth/sql/schema.sql').read_text())
+              conn.commit()
+          "
+
+      - name: Run tests
+        run: pytest -v Postgres-Cookie-Auth
