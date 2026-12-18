@@ -1,4 +1,5 @@
 import secrets
+
 from pwdlib import PasswordHash
 
 hasher = PasswordHash.recommended()

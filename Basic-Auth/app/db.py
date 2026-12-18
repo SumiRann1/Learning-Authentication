@@ -1,6 +1,6 @@
+import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
-import sqlite3
 
 from app.security import hash_password
 
@@ -24,7 +24,7 @@ def get_conn():
 
 def init_db():
     with get_conn() as conn:
-        conn.execute('''
+        conn.execute("""
             CREATE TABLE IF NOT EXISTS users (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 username TEXT NOT NULL UNIQUE,
@@ -32,7 +32,7 @@ def init_db():
                 role TEXT NOT NULL DEFAULT "User",
                 created_at DATETIME DEFAULT CURRENT_TIMESTAMP
             )
-        ''')
+        """)
 
 
 def add_seed_data():
