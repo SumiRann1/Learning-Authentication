@@ -3,3 +3,4 @@ uvicorn
 pydantic
 pwdlib[argon2]
 psycopg[binary,pool]
+PyJWT

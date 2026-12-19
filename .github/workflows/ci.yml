@@ -74,3 +74,52 @@ jobs:
 
       - name: Run tests
         run: pytest -v Postgres-Cookie-Auth
+
+
+  test_jwt:
+    name: Formatting and Testing on JWT Auth
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: local_admin_password
+          POSTGRES_DB: auth_lab_jwt_test
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d auth_lab_jwt_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://auth_app:local_auth_password@127.0.0.1:5433/auth_lab_jwt_test
+      JWT_SECRET: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies
+        run: pip install -r dev-requirements.txt
+
+      - name: Lint with ruff
+        run: ruff check --ignore=B008 JWT-Auth && ruff format --check JWT-Auth
+
+      - name: Initialize test database
+        run: |
+          python -c "
+          import pathlib, psycopg
+          with psycopg.connect('postgresql://postgres:local_admin_password@127.0.0.1:5433/auth_lab_jwt_test') as conn:
+              conn.execute(\"DO \$\$ BEGIN CREATE ROLE auth_app WITH LOGIN PASSWORD 'local_auth_password'; EXCEPTION WHEN duplicate_object THEN NULL; END \$\$;\")
+              conn.execute(pathlib.Path('JWT-Auth/sql/schema.sql').read_text())
+              conn.commit()
+          "
+
+      - name: Run tests
+        run: pytest -v JWT-Auth
