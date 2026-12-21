@@ -5,3 +5,5 @@ pwdlib[argon2]
 psycopg[binary,pool]
 PyJWT
 cryptography
+authlib
+itsdangerous

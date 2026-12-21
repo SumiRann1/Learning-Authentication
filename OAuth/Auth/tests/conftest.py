@@ -25,6 +25,8 @@ os.environ.setdefault(
     "PROVIDER_AUTH_URL", "https://accounts.google.com/o/oauth2/v2/auth"
 )
 os.environ.setdefault("PROVIDER_TOKEN_URL", "https://oauth2.googleapis.com/token")
+os.environ.setdefault("OIDC_ISSUER", "https://accounts.google.com")
+os.environ.setdefault("OIDC_JWKS_URL", "https://www.googleapis.com/oauth2/v3/certs")
 
 
 @pytest.fixture(autouse=True)
@@ -35,4 +37,5 @@ def clean_db():
     with psycopg.connect(db.DATABASE_URL) as conn:
         conn.execute("DELETE FROM oauth_transactions")
         conn.execute("DELETE FROM oauth_connections")
+        conn.execute("DELETE FROM oidc_identities")
         conn.commit()

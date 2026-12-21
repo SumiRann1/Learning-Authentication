@@ -15,6 +15,13 @@ def http_404(value):
     )
 
 
+def http_409(value):
+    raise HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail=value,
+    )
+
+
 def http_500(value):
     raise HTTPException(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

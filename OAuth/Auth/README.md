@@ -1,28 +1,32 @@
-# OAuth 2.0 (Authorization Code + PKCE) — Architecture, Schema & Guide
+# OAuth 2.0 + OpenID Connect (OIDC) — Architecture, Schema & Guide
 
-Production-style **OAuth 2.0 Authorization Code + PKCE** flow built with **FastAPI**, **PostgreSQL** (`psycopg[binary,pool]`), **Fernet** authenticated encryption (`cryptography`), and **httpx**—matching the `Basic-Auth`, `Postgres-Cookie-Auth`, and `JWT-Auth` structure.
+Production-style **OAuth 2.0 Authorization Code + PKCE** paired with **OpenID Connect (OIDC)** identity verification, built with **FastAPI**, **PostgreSQL** (`psycopg[binary,pool]`), **PyJWT** (`RS256` + JWKS), **Fernet** encryption (`cryptography`), and **httpx**.
 
 > [!NOTE]
-> Unlike Basic, Cookie, or JWT auth (which identify your user), this flow **connects an already logged-in user** to an external provider (e.g. Google) and stores the provider's tokens encrypted at rest.
+> - **OAuth 2.0** delegates *access* (`access_token` / `refresh_token` encrypted at rest in `oauth_connections`).
+> - **OIDC** verifies *identity* (`id_token` signed with `RS256`, bound by `nonce`, mapped by `(issuer, subject)` in `oidc_identities` — never by email alone).
 
 ---
 
-## 1. End-to-End Flow Diagram
+## 1. End-to-End OAuth 2.0 + OIDC Flow Diagram
 
 ```text
 +-----------------------+       +-------------------------+       +--------------------+
-|   Client / Browser    |       |    FastAPI (app/main)   |       |  OAuth Provider    |
+|   Client / Browser    |       |    FastAPI (app/main)   |       |  OAuth/OIDC IdP    |
 +-----------------------+       +-------------------------+       +--------------------+
            |                                 |                              |
            | 1. GET /oauth/google/start      |                              |
            |    (X-User-Id, X-Session-Id)    |                              |
            |-------------------------------->|                              |
-           |                                 | - Generate `state` + PKCE    |
-           |                                 |   (`verifier`, `challenge`)  |
-           |                                 | - Hash `state` & session     |
+           |                                 | - Generate `state`, `nonce`, |
+           |                                 |   PKCE (`verifier`,          |
+           |                                 |   `challenge`)               |
+           |                                 | - Hash `state`, `nonce`,     |
+           |                                 |   `session_id` (SHA-256)     |
            |                                 | - Encrypt `verifier` (Fernet)|
            |                                 | - INSERT oauth_transactions  |
-           | 2. {authorization_url, state}   |                              |
+           | 2. {authorization_url,          |                              |
+           |     state, nonce}               |                              |
            |<--------------------------------|                              |
            |                                                                |
            | 3. Open authorization_url (user logs in & approves)            |
@@ -38,15 +42,21 @@ Production-style **OAuth 2.0 Authorization Code + PKCE** flow built with **FastA
            |                                 |   oauth_transactions         |
            |                                 |   (state + user + session    |
            |                                 |    + not expired)            |
-           |                                 |   RETURNING verifier_enc     |
+           |                                 |   RETURNING verifier_enc,    |
+           |                                 |             nonce_hash       |
            |                                 | - Decrypt `verifier_enc`     |
            |                                 |                              |
            |                                 | 6. POST PROVIDER_TOKEN_URL   |
            |                                 |    (code + verifier + secret)|
            |                                 |----------------------------->|
-           |                                 | 7. {access_token,            |
+           |                                 | 7. {access_token, id_token,  |
            |                                 |     refresh_token, scope}    |
            |                                 |<-----------------------------|
+           |                                 | - Verify `id_token` (RS256,  |
+           |                                 |   JWKS, iss, aud, exp, nonce)|
+           |                                 | - UPSERT oidc_identities     |
+           |                                 |   (iss, sub) -> 409 if owned |
+           |                                 |   by another user            |
            |                                 | - Encrypt tokens (Fernet)    |
            |                                 | - UPSERT oauth_connections   |
            | 8. {connected: true, scope,     |                              |
@@ -65,6 +75,7 @@ Production-style **OAuth 2.0 Authorization Code + PKCE** flow built with **FastA
 | `user_id` | `BIGINT` | `NOT NULL` | Local user who started the flow |
 | `session_binding` | `TEXT` | `NOT NULL` | SHA-256 hash of caller's session ID (prevents account-swap) |
 | `verifier_enc` | `TEXT` | `NOT NULL` | Fernet-encrypted PKCE `code_verifier` |
+| `nonce_hash` | `TEXT` | `NOT NULL` | SHA-256 hash of OIDC `nonce` (blocks ID-token replay) |
 | `expires_at` | `TIMESTAMPTZ` | `NOT NULL` | Short TTL (`+300s`); indexed by `idx_oauth_expiry` |
 
 ### Table: `oauth_connections` (Persistent encrypted provider tokens)
@@ -77,6 +88,16 @@ Production-style **OAuth 2.0 Authorization Code + PKCE** flow built with **FastA
 | `expires_at` | `TIMESTAMPTZ` | `NOT NULL` | Provider access token expiry |
 | `scope` | `TEXT` | `NOT NULL` | Granted scopes string |
 
+### Table: `oidc_identities` (Stable external identity mapping)
+| Column | Type | Constraints | Purpose |
+|---|---|---|---|
+| `issuer` | `TEXT` | `NOT NULL`, `PRIMARY KEY (issuer, subject)` | Exact provider `iss` claim |
+| `subject` | `TEXT` | `NOT NULL`, `PRIMARY KEY (issuer, subject)` | Stable provider `sub` claim |
+| `user_id` | `BIGINT` | `NOT NULL` | Local user linked to this identity (indexed by `idx_oidc_user`) |
+| `email` | `TEXT` | Nullable | Informational only — never used as identity key |
+| `email_verified` | `BOOLEAN` | `NOT NULL DEFAULT FALSE` | Provider's `email_verified` flag |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT CURRENT_TIMESTAMP` | Link timestamp |
+
 ---
 
 ## 3. API Endpoints & Protection Summary
@@ -84,8 +105,8 @@ Production-style **OAuth 2.0 Authorization Code + PKCE** flow built with **FastA
 | Method & Path | Headers | Query Params | Responses |
 |---|---|---|---|
 | `GET /` | None | None | `200` `{"msg": "hello world"}` |
-| `GET /oauth/{provider}/start` | `X-User-Id`, `X-Session-Id` | None | `200` `{authorization_url, state}`, `401`, `404` |
-| `GET /oauth/{provider}/callback` | `X-User-Id`, `X-Session-Id` | `code`, `state` | `200` `{connected: true, provider, scope, expires_at}`, `400`, `401`, `404`, `502` |
+| `GET /oauth/{provider}/start` | `X-User-Id`, `X-Session-Id` | None | `200` `{authorization_url, state, nonce}`, `401`, `404` |
+| `GET /oauth/{provider}/callback` | `X-User-Id`, `X-Session-Id` | `code`, `state` | `200` `{connected: true, provider, scope, expires_at}`, `400`, `401`, `404`, `409`, `502` |
 | `GET /oauth/{provider}/status` | `X-User-Id`, `X-Session-Id` | None | `200` `{connected, provider, ...}`, `401`, `404` |
 | `DELETE /oauth/{provider}/disconnect` | `X-User-Id`, `X-Session-Id` | None | `200` `{connected: false, provider}`, `401`, `404` |
 
@@ -99,19 +120,22 @@ Production-style **OAuth 2.0 Authorization Code + PKCE** flow built with **FastA
 |---|---|
 | `DATABASE_URL` | `postgresql://auth_app:local_auth_password@127.0.0.1:5433/auth_lab_oauth` |
 | `OAUTH_ENCRYPTION_KEY` | Fernet key from `Fernet.generate_key().decode()` |
-| `OAUTH_CLIENT_ID` | Provider client ID |
+| `OAUTH_CLIENT_ID` | Provider client ID (also verified as `id_token` `aud`) |
 | `OAUTH_CLIENT_SECRET` | Provider client secret |
 | `OAUTH_REDIRECT_URI` | `http://127.0.0.1:8000/oauth/google/callback` |
 | `PROVIDER_AUTH_URL` | `https://accounts.google.com/o/oauth2/v2/auth` |
 | `PROVIDER_TOKEN_URL` | `https://oauth2.googleapis.com/token` |
+| `OIDC_ISSUER` | `https://accounts.google.com` |
+| `OIDC_JWKS_URL` | `https://www.googleapis.com/oauth2/v3/certs` |
 
 ---
 
 ## 5. Security Properties
 - **PKCE (`S256`):** `secrets.token_urlsafe(32)` (43 chars per RFC 7636) prevents intercepted authorization codes from being redeemed.
-- **Single-use `state`:** `consume_transaction()` uses an atomic `DELETE ... WHERE state_hash = %s AND user_id = %s AND session_binding = %s AND expires_at > CURRENT_TIMESTAMP RETURNING verifier_enc`.
-- **Encrypted at rest:** `verifier_enc`, `access_token_enc`, and `refresh_token_enc` are encrypted with `Fernet` (AES-128-CBC + HMAC-SHA256) and never returned in API responses.
-- **Preserved refresh tokens:** `upsert_connection()` uses `COALESCE(EXCLUDED.refresh_token_enc, oauth_connections.refresh_token_enc)` so re-authorizing doesn't wipe out an existing refresh token.
+- **Single-use `state`:** `consume_transaction()` atomically deletes the transaction matching `(state_hash, user_id, session_binding)` and `expires_at > CURRENT_TIMESTAMP`.
+- **`id_token` verification:** Fixed `algorithms=["RS256"]` allowlist via `PyJWKClient`, verifying `iss`, `sub`, `aud`, `exp`, `iat`, and constant-time `nonce_hash` comparison (`secrets.compare_digest`).
+- **No cross-user account hijacking:** `upsert_oidc_identity()` guards `ON CONFLICT (issuer, subject) DO UPDATE ... WHERE oidc_identities.user_id = EXCLUDED.user_id`, returning `None` -> `409 Conflict` if another user already owns that identity.
+- **Encrypted at rest:** `verifier_enc`, `access_token_enc`, and `refresh_token_enc` use `Fernet` (AES-128-CBC + HMAC-SHA256); `decrypt()` catches `InvalidToken` cleanly.
 
 ---
 
@@ -120,12 +144,12 @@ Production-style **OAuth 2.0 Authorization Code + PKCE** flow built with **FastA
 ```text
 OAuth/Auth/
 ├── app/
-│   ├── db.py              # ConnectionPool, transactions & connections CRUD
-│   ├── httpException.py   # HTTP error helpers (401, 404, 500, 502, 503, 504)
-│   ├── main.py            # FastAPI routes, lifespan & OAuth flow
-│   └── security.py        # Fernet encrypt/decrypt, SHA-256 hash, state & PKCE
+│   ├── db.py              # ConnectionPool, transactions, connections & OIDC identities
+│   ├── httpException.py   # HTTP error helpers (401, 404, 409, 500, 502, 503, 504)
+│   ├── main.py            # FastAPI routes, lifespan & OAuth/OIDC flow
+│   └── security.py        # Fernet, SHA-256, state, PKCE, nonce & RS256 ID token verify
 ├── sql/
-│   └── schema.sql         # oauth_transactions & oauth_connections + auth_app grants
+│   └── schema.sql         # oauth_transactions, oauth_connections & oidc_identities
 ├── tests/
 │   ├── conftest.py
 │   ├── test_db.py

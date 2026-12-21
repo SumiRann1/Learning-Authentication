@@ -12,9 +12,18 @@ from app.db import (
     get_connection,
     open_pool,
     upsert_connection,
+    upsert_oidc_identity,
 )
-from app.httpException import http_401, http_404, http_502
-from app.security import decrypt, encrypt, generate_pkce, generate_state, hash_value
+from app.httpException import http_401, http_404, http_409, http_502
+from app.security import (
+    decrypt,
+    encrypt,
+    generate_nonce,
+    generate_pkce,
+    generate_state,
+    hash_value,
+    verify_id_token,
+)
 from fastapi import Depends, FastAPI, Header, HTTPException, status
 
 OAUTH_TRANSACTION_TTL = 300
@@ -26,6 +35,9 @@ OAUTH_REDIRECT_URI = os.environ["OAUTH_REDIRECT_URI"]
 
 PROVIDER_AUTH_URL = os.environ["PROVIDER_AUTH_URL"]
 PROVIDER_TOKEN_URL = os.environ["PROVIDER_TOKEN_URL"]
+
+OIDC_ISSUER = os.environ["OIDC_ISSUER"]
+OIDC_JWKS_URL = os.environ["OIDC_JWKS_URL"]
 
 
 @asynccontextmanager
@@ -84,18 +96,22 @@ def root():
     return {"msg": "hello world"}
 
 
+# Update for OIDC
 @app.get("/oauth/{provider}/start")
 def oauth_start(provider: str, session=Depends(get_current_session)):
     validate_provider(provider)
 
     state = generate_state()
     verifier, challenge = generate_pkce()
+    nonce = generate_nonce()
+    stored_nonce = hash_value(nonce)
 
     create_transaction(
         state_hash=hash_value(state),
         user_id=session["user_id"],
         session_binding=session["session_binding"],
         verifier_enc=encrypt(verifier),
+        nonce_hash=stored_nonce,
         ttl=OAUTH_TRANSACTION_TTL,
     )
 
@@ -108,14 +124,17 @@ def oauth_start(provider: str, session=Depends(get_current_session)):
             "state": state,
             "code_challenge": challenge,
             "code_challenge_method": "S256",
+            "nonce": nonce,
         }
     )
     return {
         "authorization_url": f"{PROVIDER_AUTH_URL}?{params}",
         "state": state,
+        "nonce": nonce,
     }
 
 
+# Update for OIDC
 @app.get("/oauth/{provider}/callback")
 def oauth_callback(
     provider: str,
@@ -144,6 +163,32 @@ def oauth_callback(
         )
 
     tokens = exchange_code_for_tokens(code, code_verifier)
+    id_token = tokens.get("id_token")
+    if not id_token:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Provider did not return an id_token",
+        )
+
+    claims = verify_id_token(
+        id_token=id_token,
+        expected_nonce_hash=tx["nonce_hash"],
+        issuer=OIDC_ISSUER,
+        client_id=OAUTH_CLIENT_ID,
+        jwks_url=OIDC_JWKS_URL,
+    )
+    if claims is None:
+        http_401("Invalid ID token")
+
+    identity = upsert_oidc_identity(
+        issuer=claims["iss"],
+        subject=claims["sub"],
+        user_id=session["user_id"],
+        email=claims.get("email"),
+        email_verified=bool(claims.get("email_verified", False)),
+    )
+    if identity is None:
+        http_409("This external identity is already linked to another account")
     access_token = tokens["access_token"]
     refresh_token = tokens.get("refresh_token")
     expires_in = int(tokens.get("expires_in", 3600))
