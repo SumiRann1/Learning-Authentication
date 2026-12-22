@@ -1,0 +1,69 @@
+name: SecureNotes CI
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "SecureNotes/**"
+      - ".github/workflows/ci_secure_notes.yml"
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "SecureNotes/**"
+      - ".github/workflows/ci_secure_notes.yml"
+
+jobs:
+  test_secure_notes:
+    name: Lint and Test for SecureNotes
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: securenotes
+          POSTGRES_USER: notes_owner
+          POSTGRES_PASSWORD: local-owner-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U notes_owner -d securenotes"
+          --health-interval 3s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      APP_ENV: development
+      APP_ORIGIN: http://localhost:8000
+      DATABASE_URL: postgresql://notes_runtime:local-runtime-only@127.0.0.1:5432/securenotes
+      RUN_DB_TESTS: "1"
+      JWT_SECRET: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies
+        run: pip install -r SecureNotes/requirements-dev.txt
+
+      - name: Lint with ruff
+        run: ruff check --ignore=B008 SecureNotes && ruff format --check SecureNotes
+
+      - name: Initialize test database
+        run: |
+          python -c "
+          import pathlib, psycopg
+          with psycopg.connect('postgresql://notes_owner:local-owner-only@127.0.0.1:5432/securenotes') as conn:
+              conn.execute(pathlib.Path('SecureNotes/db/001_schema.sql').read_text())
+              conn.execute(\"CREATE ROLE notes_runtime LOGIN PASSWORD 'local-runtime-only';\")
+              conn.execute('GRANT CONNECT ON DATABASE securenotes TO notes_runtime;')
+              conn.execute('GRANT USAGE ON SCHEMA public TO notes_runtime;')
+              conn.execute('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO notes_runtime;')
+              conn.execute('GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO notes_runtime;')
+              conn.commit()
+          "
+
+      - name: Run tests
+        run: pytest -v SecureNotes

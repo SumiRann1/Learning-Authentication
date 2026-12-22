@@ -1,0 +1,49 @@
+# Local development only. Copy .env.example to .env to override defaults.
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-securenotes}
+      POSTGRES_USER: ${POSTGRES_USER:-notes_owner}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-owner-only}
+      RUNTIME_DB_PASSWORD: ${RUNTIME_DB_PASSWORD:-local-runtime-only}
+    volumes:
+      - notes_data:/var/lib/postgresql/data
+      - ./db:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ${POSTGRES_USER:-notes_owner} -d ${POSTGRES_DB:-securenotes}"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  mailpit:
+    image: axllent/mailpit:v1.27
+    ports:
+      - "127.0.0.1:8025:8025"
+  app:
+    build:
+      context: .
+      target: test
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      APP_ORIGIN: ${APP_ORIGIN:-http://localhost:8000}
+      DATABASE_URL: ${DATABASE_URL:-postgresql://notes_runtime:local-runtime-only@db:5432/securenotes}
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_MODE: ${SMTP_MODE:-plain}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      MAIL_FROM: ${MAIL_FROM:-notes@example.test}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+      JWT_SECRET: ${JWT_SECRET:-}
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+volumes:
+  notes_data:
