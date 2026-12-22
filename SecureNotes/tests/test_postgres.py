@@ -78,9 +78,7 @@ def env(monkeypatch):
 
     ip = f"198.18.{os.urandom(1)[0]}.{os.urandom(1)[0]}"
     with TestClient(app, base_url=settings["origin"], client=(ip, 50000)) as client_a:
-        client_b = TestClient(
-            app, base_url=settings["origin"], client=(ip, 50001)
-        )
+        client_b = TestClient(app, base_url=settings["origin"], client=(ip, 50001))
         try:
             yield {
                 "app": app,
@@ -314,9 +312,7 @@ def test_oauth_google_flow_creates_user_and_prevents_replay(env, monkeypatch):
             "email_verified": True,
         }
 
-    monkeypatch.setattr(
-        "app.auth.oauth.routes.exchange_code_for_token", fake_exchange
-    )
+    monkeypatch.setattr("app.auth.oauth.routes.exchange_code_for_token", fake_exchange)
     monkeypatch.setattr("app.auth.oauth.routes.fetch_provider_profile", fake_profile)
 
     start = client.get("/api/auth/oauth/google/start", follow_redirects=False)
@@ -415,7 +411,9 @@ def test_jwt_login_refresh_reuse_detection_and_notes(env, monkeypatch):
     )
     assert created.status_code == 201, created.text
     note_id = created.json()["id"]
-    assert any(n["id"] == note_id for n in client.get("/api/notes", headers=bearer).json())
+    assert any(
+        n["id"] == note_id for n in client.get("/api/notes", headers=bearer).json()
+    )
 
     # Rotate refresh token.
     refreshed = client.post(

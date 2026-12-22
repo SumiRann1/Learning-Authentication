@@ -109,10 +109,14 @@ async def lifespan(app):
         app.state.pool.close()
 
 
-app = FastAPI(title="MyApp", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(
+    title="MyApp", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
+)
 app.state.settings = settings
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=[get_origin_host(settings)])
-app.add_middleware(browser_security_middleware, settings=settings)  # copy from SecureNotes app/main.py
+app.add_middleware(
+    browser_security_middleware, settings=settings
+)  # copy from SecureNotes app/main.py
 app.include_router(auth_router)
 app.include_router(oauth_router)
 app.include_router(jwt_router)

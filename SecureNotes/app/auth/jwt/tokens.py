@@ -2,6 +2,7 @@ import secrets
 import time
 
 import jwt
+
 from app.http_exceptions import http_503
 
 ACCESS_TOKEN_EXPIRE_SECONDS = 60 * 5

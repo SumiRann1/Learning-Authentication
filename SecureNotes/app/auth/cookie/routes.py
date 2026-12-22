@@ -1,6 +1,8 @@
 import logging
 import time
 
+from fastapi import APIRouter, BackgroundTasks, Request, Response
+
 from app.auth.cookie.db import (
     consume_account_token,
     create_account_token,
@@ -20,9 +22,8 @@ from app.auth.cookie.db import (
     touch_session,
     update_user_password,
 )
-from app.auth.jwt.db import revoke_all_jwt_sessions
 from app.auth.cookie.mail import send_link
-from app.auth.state import ChangePassword, EmailInput, LoginInput, TokenPassword
+from app.auth.jwt.db import revoke_all_jwt_sessions
 from app.auth.security import (
     csrf_for,
     digest,
@@ -32,10 +33,10 @@ from app.auth.security import (
     verify_csrf,
     verify_password,
 )
+from app.auth.state import ChangePassword, EmailInput, LoginInput, TokenPassword
 from app.config import get_cookie_name, is_production
 from app.db import transaction
 from app.http_exceptions import http_400, http_401, http_403, http_429
-from fastapi import APIRouter, BackgroundTasks, Request, Response
 
 log = logging.getLogger("uvicorn.error.securenotes")
 router = APIRouter(prefix="/api/auth")

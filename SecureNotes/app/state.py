@@ -1,5 +1,6 @@
-from app.auth.state import Input
 from pydantic import Field
+
+from app.auth.state import Input
 
 
 class NoteInput(Input):

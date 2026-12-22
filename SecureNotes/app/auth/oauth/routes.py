@@ -1,12 +1,16 @@
 import logging
 from urllib.parse import urlencode
 
+from fastapi import APIRouter, Request
+from fastapi.responses import RedirectResponse
+
 from app.auth.cookie.db import (
     create_session,
     delete_session,
     get_user_for_update_by_email,
     lock_email,
 )
+from app.auth.cookie.routes import check_rate_limit, set_session_cookie
 from app.auth.oauth.db import (
     consume_oauth_transaction,
     create_oauth_account,
@@ -19,7 +23,6 @@ from app.auth.oauth.providers import (
     exchange_code_for_token,
     fetch_provider_profile,
 )
-from app.auth.cookie.routes import check_rate_limit, set_session_cookie
 from app.auth.security import (
     digest,
     email_address,
@@ -29,8 +32,6 @@ from app.auth.security import (
 )
 from app.config import get_cookie_name, get_oauth_providers, is_production
 from app.db import transaction
-from fastapi import APIRouter, Request
-from fastapi.responses import RedirectResponse
 
 log = logging.getLogger("uvicorn.error.securenotes")
 router = APIRouter(prefix="/api/auth/oauth")

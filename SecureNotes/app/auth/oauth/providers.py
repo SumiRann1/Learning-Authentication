@@ -1,6 +1,7 @@
 from urllib.parse import urlencode
 
 import httpx
+
 from app.http_exceptions import http_400, http_404, http_502, http_503
 
 PROVIDERS = {

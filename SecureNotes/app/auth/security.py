@@ -20,12 +20,7 @@ def email_address(value: str) -> str:
         raise ValueError("Enter a valid email address")
 
     local, domain = email.split("@")
-    if (
-        len(local) > 64
-        or local.startswith(".")
-        or local.endswith(".")
-        or ".." in local
-    ):
+    if len(local) > 64 or local.startswith(".") or local.endswith(".") or ".." in local:
         raise ValueError("Invalid email address")
 
     if any(

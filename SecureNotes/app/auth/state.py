@@ -1,5 +1,6 @@
-from app.auth.security import email_address, validate_password
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.auth.security import email_address, validate_password
 
 
 class Input(BaseModel):

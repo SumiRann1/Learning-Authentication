@@ -1,7 +1,10 @@
 import logging
 
+from fastapi import APIRouter, HTTPException, Request, status
+
 from app import db
 from app.auth.cookie.db import get_user_for_login
+from app.auth.cookie.routes import check_rate_limit
 from app.auth.jwt.db import (
     create_jwt_session_with_refresh,
     get_active_jwt_session_user,
@@ -16,10 +19,8 @@ from app.auth.jwt.tokens import (
     decode_access_token,
     get_jwt_secret,
 )
-from app.auth.cookie.routes import check_rate_limit
 from app.auth.security import validate_token, verify_password
 from app.auth.state import LoginInput
-from fastapi import APIRouter, HTTPException, Request, status
 
 log = logging.getLogger("uvicorn.error.securenotes")
 router = APIRouter(prefix="/api/auth/jwt")

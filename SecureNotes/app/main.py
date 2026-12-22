@@ -1,20 +1,23 @@
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+import psycopg
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse
+from psycopg_pool import PoolTimeout
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
 from app import db
+from app.auth.cookie.routes import get_session_user
+from app.auth.cookie.routes import router as auth_router
 from app.auth.jwt.routes import get_bearer_token, get_jwt_user
 from app.auth.jwt.routes import router as jwt_router
 from app.auth.oauth.routes import router as oauth_router
-from app.auth.cookie.routes import get_session_user
-from app.auth.cookie.routes import router as auth_router
 from app.auth.security import generate_token, hash_password
 from app.config import get_origin_host, is_production, load_settings
 from app.http_exceptions import http_404, http_409, http_503
 from app.state import NoteInput
-from fastapi import FastAPI, Request
-from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
-from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 WEB_DIR = Path(__file__).parent / "web"
 
@@ -44,9 +47,7 @@ def browser_security_middleware(app, settings):
                     ]
                 )
                 if is_production(settings):
-                    headers.append(
-                        (b"strict-transport-security", b"max-age=31536000")
-                    )
+                    headers.append((b"strict-transport-security", b"max-age=31536000"))
             await send(message)
 
         async def reject(status_code, detail):
@@ -56,11 +57,16 @@ def browser_security_middleware(app, settings):
         if scope["method"] not in {"GET", "HEAD", "OPTIONS"}:
             headers = dict(scope["headers"])
             path = scope.get("path", "")
-            has_bearer = headers.get(b"authorization", b"").lower().startswith(b"bearer ")
+            has_bearer = (
+                headers.get(b"authorization", b"").lower().startswith(b"bearer ")
+            )
             is_jwt_auth = path.startswith("/api/auth/jwt/")
-            if not has_bearer and not is_jwt_auth:
-                if headers.get(b"origin") != settings["origin"].encode():
-                    return await reject(403, "Origin not allowed")
+            if (
+                not has_bearer
+                and not is_jwt_auth
+                and headers.get(b"origin") != settings["origin"].encode()
+            ):
+                return await reject(403, "Origin not allowed")
 
             content_type = (
                 headers.get(b"content-type", b"").split(b";")[0].strip().lower()
@@ -147,7 +153,7 @@ def health(request: Request):
     try:
         with db.transaction(request.app.state.pool) as conn:
             db.ping_db(conn)
-    except Exception:
+    except (psycopg.Error, PoolTimeout):
         http_503("Database unavailable")
     return {"status": "ok"}
 
